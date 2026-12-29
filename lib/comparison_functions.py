@@ -4,6 +4,14 @@ import matplotlib.pyplot as plt
 from os.path import join
 from matplotlib import colors as mcolors
 import matplotlib as mpl
+from pathlib import Path
+
+try:
+    from .helper_functions import load_config
+except ImportError:  # imported as a top-level module, with lib/ on sys.path
+    from helper_functions import load_config
+
+project_dir = load_config(Path(__file__).resolve().parents[1] / "config.yaml")["paths"]["project_dir"]
 
 # scm_vik_colors = np.loadtxt("/Users/ivandevert/projects/california-nfi/resources/scm_vik.txt")
 # nfi_cmap = mcolors.ListedColormap(scm_vik_colors, name='SCM/vik_r')
@@ -436,7 +444,7 @@ def get_coastlines_pv(lon_bounds, lat_bounds, z=0.0):
 
 def get_qfaults_pv(lon_bounds, lat_bounds, z=0.0,
                    simplify_tol=0.001,
-                   shp_path='/Users/ivandevert/projects/california-nfi/comparison_datasets/qfaults/SHP/Qfaults_US_Database.shp'):
+                   shp_path=join(project_dir, 'comparison_datasets/qfaults/SHP/Qfaults_US_Database.shp')):
     """Extract USGS Quaternary faults clipped to lon/lat bounds.
 
     Returns a single pv.PolyData containing all fault segments as disjoint
@@ -781,8 +789,8 @@ def correlation_matrix_plot(
 def load_qfaults(
     lat_range=None,
     lon_range=None,
-    faults_filepath="/Users/ivandevert/projects/california-nfi/comparison_datasets/qfaults/SHP/Qfaults_US_Database.shp",
-    offshore_filepath="/Users/ivandevert/projects/california-nfi/comparison_datasets/qfaults/SHP/ca_offshore.shp",
+    faults_filepath=join(project_dir, "comparison_datasets/qfaults/SHP/Qfaults_US_Database.shp"),
+    offshore_filepath=join(project_dir, "comparison_datasets/qfaults/SHP/ca_offshore.shp"),
 ):
     """
     Load onshore and offshore Quaternary faults, harmonize their columns,

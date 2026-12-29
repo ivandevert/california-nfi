@@ -1,0 +1,8 @@
+README.md
+pyproject.toml
+src/nfi/__init__.py
+src/nfi/nfi.py
+src/py_nfi.egg-info/PKG-INFO
+src/py_nfi.egg-info/SOURCES.txt
+src/py_nfi.egg-info/dependency_links.txt
+src/py_nfi.egg-info/top_level.txt
