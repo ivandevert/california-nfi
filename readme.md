@@ -10,28 +10,38 @@ california-nfi/
 ├── catalogs/               # Earthquake and station catalogs are saved here
 ├── comparison_datasets/    # External datasets used to compare to nFI results
 ├── lib/                    # Shared helper modules imported by the scripts
+├── notebooks/
+│   └── paper_figures.ipynb # Produces (most of) the figures in the paper
+├── results/
+│   └── run_27/             # Final nFI results used in the paper, see notes below
 ├── scripts/                # Workflow and analysis scripts
 │   ├── data_processing/    # Catalog and waveform preparation, see notes below
 │   │   ├── download_eq_catalogs.py
 │   │   ├── get_station_catalog.py
 │   │   ├── get_aws_waveforms.py
 │   │   ├── get_aws_phase.py
-│   │   └── compute_spectra.py
+│   │   └── compspec.py
 │   └── run_nfi/            # Holds scripts for runs of computing nFI
-│       └── compute_nfi.py  # Template for computing nFI
-├── config.yaml             # Settings shared by data processing scripts
-├── LICENSE                 
+│       ├── compute_nfi.py     # Template for computing nFI
+│       └── compute_nfi_27.py  # Settings used for the final results (run_27)
+├── config_TEMPLATE.yaml    # Template for config.yaml, which holds paths and settings
+├── LICENSE
 └── readme.md               # This file
 ```
+Waveforms, phase picks, instrument responses, and spectra are too large to include here. They are created by the data processing scripts.
+
+## Setup
+1) Install [py-nfi](https://github.com/ivandevert/py-nfi). The scripts here also use `numpy`, `pandas`, `scipy`, `matplotlib`, `shapely`, `obspy`, `multitaper`, `boto3`, `requests`, `unlzw3`, `msgpack`, `msgpack-numpy`, `pyyaml`, and `tqdm`. The figures notebook additionally needs `geopandas`, `cartopy`, `pygmt`, `xarray`, and `scikit-learn`.
+2) Copy `config_TEMPLATE.yaml` to `config.yaml` in the same folder, and set `project_dir` and `storage_dir` to the path of this repository. `storage_dir` can point to a different volume with more space for raw waveforms.
 
 ## Data processing scripts
-Each of the scripts in the `scripts/data_processing/` folder downloads, cleans, processes, and saves part of the required dataset.
+Each of the scripts in the `scripts/data_processing/` folder downloads, cleans, processes, and saves part of the required dataset:
 
 ### download_eq_catalogs.py
 This script does the following:
 - Downloads earthquake catalogs from NCEDC and SCEDC servers and saves in a consistent format
-- Relocates events based on two relocated catalogs: [Hauksson et al. (2012)](https://scedc.caltech.edu/data/alt-2011-dd-hauksson-yang-shearer.html) for southern California, and [Waldhauser and Schaff (2008)](http://nocalDD.ldeo.columbia.edu/catalog) for northern California
-- Discard SCEDC earthquakes outside of, and NCEDC earthquakes inside a hand-drawn polygon in southern California, approximately separating the natural break in norcal and socal seismicity
+- Relocates events based on two relocated catalogs: [Hauksson et al. (2012)](https://scedc.caltech.edu/data/alt-2011-dd-hauksson-yang-shearer.html) for southern California, and [Waldhauser and Schaff (2008)](https://nocaldd.ldeo.columbia.edu/) for northern California. The version used for northern California ends in December 2021
+- Flags SCEDC earthquakes outside of, and NCEDC earthquakes inside, a hand-drawn polygon in southern California, approximately separating the natural break in norcal and socal seismicity. Flagged events are kept in the catalog, in the `wrong_network` column
 - Saves the cleaned, combined catalog as `catalogs/event_catalog.csv`
 
 ---
@@ -50,12 +60,17 @@ This script does the following:
 
 ---
 
+**non_eq_catalog.csv** lists only the events that are not ordinary earthquakes, mainly quarry blasts (`qb`), long-period volcanic events (`lp`), and explosions (`ex`), with the same columns. It is provided for reference, and is not made or used by the scripts here.
+
+---
+
 ### get_station_catalog.py
 This script:
-- Downloads station metadata and response information from NCEDC
+- Downloads station metadata from NCEDC and SCEDC, and response information from NCEDC, SCEDC, and EarthScope
 - Cleans and saves **station** metadata to `catalogs/station_catalog.csv`
 - Cleans and saves **channel** metadata to `catalogs/channel_catalog.csv`. Station location information is redundant to that in `station_catalog.csv`, but this file is created for convenience.
-- Saves response information in `catalogs/station/xml/`
+- Saves `catalogs/channel_epoch_catalog.csv`, which lists the separate time periods (epochs) of each channel
+- Saves response information in `catalogs/response/xml/`, one StationXML file per station
 
 ---
 
@@ -64,13 +79,12 @@ This script:
 This file is pipe-delimited (`|`), with a one-line provenance header above the
 column names (hence `skiprows=1` when reading it).
 
-1) **index**: row index (integer), assigned on write; not a meaningful station identifier
-2) **station_name**: station identifier (string). Format is `{network}.{station}`, e.g. `CI.CCA`
-3) **slat**: station latitude in decimal degrees (float).
-4) **slon**: station longitude in decimal degrees (float).
-5) **sele**: station elevation in meters (float). Positive is above geoid height.
-6) **sdep**: emplacement depth of the sensor below the surface in meters (float). Mostly unused in these codes, but retained.
-7) **source**: data center the station metadata was retrieved from (string), e.g. `ncedc` or `scedc`. 
+1) **station_name**: station identifier (string). Format is `{network}.{station}`, e.g. `CI.CCA`
+2) **slat**: station latitude in decimal degrees (float).
+3) **slon**: station longitude in decimal degrees (float).
+4) **sele**: station elevation in meters (float). Positive is above geoid height.
+5) **sdep**: emplacement depth of the sensor below the surface in meters (float). Mostly unused in these codes, but retained.
+6) **source**: data center the station metadata was retrieved from (string), e.g. `ncedc` or `scedc`. 
 
 ---
 
@@ -123,7 +137,7 @@ parallel lists, one entry per pick. Floats are rounded to 2 decimals on write.
 
 ---
 
-### compute_spectra.py
+### compspec.py
 This script computes signal and noise spectra for every picked, vertical-component
 waveform. For each event it loads the cleaned miniSEED (from `get_aws_waveforms.py`)
 and phase picks (from `get_aws_phase.py`), selects a P-phase signal window and a
@@ -131,35 +145,71 @@ preceding noise window of equal length (the window length scales with event
 magnitude), computes a multitaper power spectrum for each, removes the instrument
 response, and resamples to a common frequency grid. Per-event results are written
 as `.mspec` files, then concatenated across all events into the arrays consumed
-by `compute_nfi.py`.
+by the nFI scripts.
 
-**Output arrays** (saved to `proc/compspec/`, one row per station-channel record,
-sorted by event time then channel):
+The parameters of this script (time windows, multitaper settings) are set near the
+top of the script, not in `config.yaml`.
+
+**Output arrays** (one row per station-channel record):
 - `s2.npy` — signal spectra, shape `(nrecords, nf)`, float32
 - `s1.npy` — noise spectra, shape `(nrecords, nf)`, float32
 - `event_names.npy` — event identifier per row (object)
 - `channel_names.npy` — `NET.STA.LOC.CHA` per row (object)
 - `deldist.npy` — station-epicentral distance in km per row (float32)
 
-The frequency grid is `nf` points linearly spaced from 0 to the Nyquist frequency
-(half the common sampling rate). The gain-corrected variants used by the paper are
-written to `proc/compspec/gain_corrected/`.
+The frequency grid is `nf` = 76 points linearly spaced from 0 to the Nyquist frequency
+of 50 Hz (half the common sampling rate). The gain-corrected variants used by the paper are written to `proc/compspec/gain_corrected/`. To use the uncorrected spectra,
+set `use_gain_corrected = False` in the nFI script.
+
+---
+
+## nFI results
+The final results are in `results/run_27/`. This run uses station distances of
+10-100 km, and excludes stations where more than 25% of records have
+log-beta >= 0.
+
+- `logbeta.txt` — output of `compute_nfi_27.py`, one row per event, whitespace-delimited
+- `logbeta_filtered.txt` — same columns, after removing any events outside the region of their source network (made by `paper_figures.ipynb`)
+- `nfi_all.csv` — `logbeta_filtered.txt` as a CSV, without quarry blasts and explosions
+- `nfi_large.csv` — `nfi_all.csv` for M >= 2.0 only
+- `excluded_logbeta_pos.csv` — the 83 excluded stations, with their number of records (`nrec`) and proportion of records with log-beta >= 0 (`prop_pos`)
+- `params.logbeta` — parameters passed to py-nfi (Python pickle)
+
+---
+
+**logbeta.txt** column description:
+1) **event_name**, **edatetime**, **etype**, **emag**, **elon**, **elat**, **edep**: same as in `event_catalog.csv`
+2) **nrec**: number of station-channel records used for the event (integer)
+3) **dlogbeta**: event log-beta relative to nearby calibration events, before the magnitude correction (float)
+4) **dlogbeta_std**: uncertainty (standard deviation) of `dlogbeta` (float)
+5) **dlogbeta_lower**, **dlogbeta_upper**: bounds of the 95% confidence interval of `dlogbeta` (float)
+6) **nfi**: normalized frequency index, i.e. `dlogbeta` after the magnitude correction (float)
+
+The CSV files have an additional unnamed index column and **source**, the source network (`n` for NCEDC, `s` for SCEDC). See [py-nfi](https://github.com/ivandevert/py-nfi) for details on how these values are computed.
 
 
 ## Reproducing results of the 2026 California nFI paper (submitted to JGR: Solid Earth)
 
-Run the following in order. See **Data processing scripts** above for details and
-output formats. Paths and parameters are set in `config.yaml`.
+To use the published nFI values, no processing is needed: see **nFI results** above.
+
+To recompute them from the raw data, follow **Setup**, then run the following in order.
+See **Data processing scripts** above for details and output formats.
 
 1) `scripts/data_processing/download_eq_catalogs.py` — build the earthquake catalog
-   → `catalogs/event_catalog.csv`
+   → `catalogs/event_catalog.csv`. This overwrites the catalog in this repository; skip it to use the catalog from the paper
 2) `scripts/data_processing/get_station_catalog.py` — download station/channel metadata and responses
-   → `catalogs/station_catalog.csv`, `catalogs/channel_catalog.csv`, `catalogs/response/xml/`
+   → `catalogs/station_catalog.csv`, `catalogs/channel_catalog.csv`, `catalogs/channel_epoch_catalog.csv`, `catalogs/response/xml/`
 3) `scripts/data_processing/get_aws_waveforms.py` — download and clean event waveforms
    → `waveforms/{year}/{jday}/{event_name}/`
 4) `scripts/data_processing/get_aws_phase.py` — download and merge phase picks
    → `catalogs/phase/combined/{year}.{month}.mphase`
-5) `scripts/data_processing/compute_spectra.py` — compute signal/noise spectra
-   → `proc/compspec/` (s1, s2, event_names, channel_names, deldist)
-6) `scripts/run_nfi/compute_nfi.py` — compute nFI and uncertainties
-   → `results/{run_name}/`
+5) `scripts/data_processing/compspec.py` — compute signal/noise spectra
+   → `proc/compspec/` (s1, s2, event_names, channel_names, deldist).
+6) `scripts/run_nfi/compute_nfi_27.py` — compute nFI and uncertainties
+   → `results/run_27/`. Change `run_name` in the script to keep the published results
+7) `notebooks/paper_figures.ipynb` — make the figures
+   → `figures/{run_name}/`
+
+For other settings or datasets, start from `scripts/run_nfi/compute_nfi.py`.
+
+Some comparison datasets that `paper_figures.ipynb` reads are not included in this repository, including the [USGS Quaternary faults database](https://www.usgs.gov/programs/earthquake-hazards/faults) (`comparison_datasets/qfaults/`) and the focal mechanism catalog (`comparison_datasets/focal_meca_cheng2026/`). Get these from their original sources.

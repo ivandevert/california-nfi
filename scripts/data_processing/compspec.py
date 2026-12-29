@@ -44,7 +44,7 @@ from helper_functions import load_config
 project_dir = load_config(repo_dir / "config.yaml")["paths"]["project_dir"]
 
 # Directory for processing files (file lists, etc.)
-proc_dir = join(project_dir, "proc/compspec_final/") # <-- UNIQUE RUN ID
+proc_dir = join(project_dir, "proc/compspec/") # <-- UNIQUE RUN ID
 
 # Parent directory of waveforms. Individual event miniseed files are at:
 #    <waveforms_dir>/<year>/<jday>/<event_name>_<method>.ms
