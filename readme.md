@@ -20,10 +20,12 @@ california-nfi/
 │   │   ├── get_station_catalog.py
 │   │   ├── get_aws_waveforms.py
 │   │   ├── get_aws_phase.py
-│   │   └── compspec.py
+│   │   ├── compute_spectra.py
+│   │   └── correct_gain_changes.py
 │   └── run_nfi/            # Holds scripts for runs of computing nFI
 │       ├── compute_nfi.py     # Template for computing nFI
-│       └── compute_nfi_27.py  # Settings used for the final results (run_27)
+│       ├── compute_nfi_27.py  # Settings used for run_27
+│       └── compute_nfi_28.py  # Same settings as run_27, with recomputed spectra
 ├── config_TEMPLATE.yaml    # Template for config.yaml, which holds paths and settings
 ├── LICENSE
 └── readme.md               # This file
@@ -31,7 +33,7 @@ california-nfi/
 Waveforms, phase picks, instrument responses, and spectra are too large to include here. They are created by the data processing scripts.
 
 ## Setup
-1) Install [py-nfi](https://github.com/ivandevert/py-nfi). The scripts here also use `numpy`, `pandas`, `scipy`, `matplotlib`, `shapely`, `obspy`, `multitaper`, `boto3`, `requests`, `unlzw3`, `msgpack`, `msgpack-numpy`, `pyyaml`, and `tqdm`. The figures notebook additionally needs `geopandas`, `cartopy`, `pygmt`, `xarray`, and `scikit-learn`.
+1) Install [py-nfi](https://github.com/ivandevert/py-nfi). The scripts here also use `numpy`, `pandas`, `scipy`, `matplotlib`, `shapely`, `obspy`, `multitaper`, `boto3`, `requests`, `unlzw3`, `h5py`, `hdf5plugin`, `pyyaml`, and `tqdm`. The figures notebook additionally needs `geopandas`, `cartopy`, `pygmt`, `xarray`, and `scikit-learn`.
 2) Copy `config_TEMPLATE.yaml` to `config.yaml` in the same folder, and set `project_dir` and `storage_dir` to the path of this repository. `storage_dir` can point to a different volume with more space for raw waveforms.
 
 ## Data processing scripts
@@ -137,29 +139,35 @@ parallel lists, one entry per pick. Floats are rounded to 2 decimals on write.
 
 ---
 
-### compspec.py
-This script computes signal and noise spectra for every picked, vertical-component
-waveform. For each event it loads the cleaned miniSEED (from `get_aws_waveforms.py`)
+### compute_spectra.py
+This script computes signal and noise spectra for every vertical-component waveform
+with a P pick. For each event it loads the cleaned miniSEED (from `get_aws_waveforms.py`)
 and phase picks (from `get_aws_phase.py`), selects a P-phase signal window and a
 preceding noise window of equal length (the window length scales with event
 magnitude), computes a multitaper power spectrum for each, removes the instrument
-response, and resamples to a common frequency grid. Per-event results are written
-as `.mspec` files, then concatenated across all events into the arrays consumed
-by the nFI scripts.
+response, and resamples to a common frequency grid. Parameters are in the
+`compute_spectra` section of `config.yaml`.
 
-The parameters of this script (time windows, multitaper settings) are set near the
-top of the script, not in `config.yaml`.
+**Output:** `spectra/records.h5`, sorted by event time, with one row per station-channel record:
+- `s2` — signal spectra, shape `(nrecords, nf)`, float32
+- `s1` — noise spectra, shape `(nrecords, nf)`, float32
+- `x2` — signal-window waveforms (counts), padded with NaN; `x2_nt` is the true number of samples
+- `event_names` — event identifier (bytes)
+- `channel_names` — `NET.STA.LOC.CHA` (bytes)
+- `deldist` — station-epicentral distance in km, float32
+- `f` — frequencies (Hz): `nf` = 76 points linearly spaced from 0 to the Nyquist frequency of 50 Hz
 
-**Output arrays** (one row per station-channel record):
-- `s2.npy` — signal spectra, shape `(nrecords, nf)`, float32
-- `s1.npy` — noise spectra, shape `(nrecords, nf)`, float32
-- `event_names.npy` — event identifier per row (object)
-- `channel_names.npy` — `NET.STA.LOC.CHA` per row (object)
-- `deldist.npy` — station-epicentral distance in km per row (float32)
+To load the spectra, use `load_spectra()` in `lib/helper_functions.py`.
 
-The frequency grid is `nf` = 76 points linearly spaced from 0 to the Nyquist frequency
-of 50 Hz (half the common sampling rate). The gain-corrected variants used by the paper are written to `proc/compspec/gain_corrected/`. To use the uncorrected spectra,
-set `use_gain_corrected = False` in the nFI script.
+The script skips events already listed in `spectra/records.h5.log`. To recompute
+everything, move or rename both files first.
+
+### correct_gain_changes.py
+This script detects undocumented gain changes from steps in each channel's noise level,
+and corrects the spectra for them. It writes `s1.npy`, `s2.npy`, `event_names.npy`,
+`channel_names.npy`, and `deldist.npy` to `spectra/gain_corrected/`. Set
+`dry_run = False` in the script to save the output. To use the uncorrected spectra
+instead, set `use_gain_corrected = False` in the nFI script.
 
 ---
 
@@ -203,11 +211,13 @@ See **Data processing scripts** above for details and output formats.
    → `waveforms/{year}/{jday}/{event_name}/`
 4) `scripts/data_processing/get_aws_phase.py` — download and merge phase picks
    → `catalogs/phase/combined/{year}.{month}.mphase`
-5) `scripts/data_processing/compspec.py` — compute signal/noise spectra
-   → `proc/compspec/` (s1, s2, event_names, channel_names, deldist).
-6) `scripts/run_nfi/compute_nfi_27.py` — compute nFI and uncertainties
-   → `results/run_27/`. Change `run_name` in the script to keep the published results
-7) `notebooks/paper_figures.ipynb` — make the figures
+5) `scripts/data_processing/compute_spectra.py` — compute signal/noise spectra
+   → `spectra/records.h5`
+6) `scripts/data_processing/correct_gain_changes.py` — correct undocumented gain changes (set `dry_run = False`)
+   → `spectra/gain_corrected/`
+7) `scripts/run_nfi/compute_nfi_28.py` — compute nFI and uncertainties, with the run_27 settings
+   → `results/run_28/`. Values will differ from run_27, which used spectra that were missing records from many stations with S picks
+8) `notebooks/paper_figures.ipynb` — make the figures
    → `figures/{run_name}/`
 
 For other settings or datasets, start from `scripts/run_nfi/compute_nfi.py`.
