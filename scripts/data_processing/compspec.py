@@ -33,11 +33,6 @@ import msgpack_numpy
 # # Program paths & parameters
 
 # %%
-
-# local_dir = "/Users/ivandevert/projects/california_spectral_ratio"
-# hdd_dir = "/Volumes/LaCie/data/california_spectral_ratio"
-
-# local_dir = "/Users/ivandevert/projects/california_spectral_ratio"
 repo_dir = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(repo_dir / "lib"))
 from helper_functions import load_config

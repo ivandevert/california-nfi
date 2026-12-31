@@ -16,7 +16,7 @@ from pathlib import Path
 config_path = str(Path(__file__).resolve().parents[2] / "config.yaml")
 lib_dir = str(Path(__file__).resolve().parents[2] / "lib")
 sys.path.insert(0, lib_dir)
-from helper_functions import load_config
+from helper_functions import load_config, load_spectra
 
 cfg = load_config(config_path)
 cfg_paths = cfg["paths"]
@@ -127,12 +127,13 @@ project_dir = cfg_paths["project_dir"]
 
 p_results_dir = join(project_dir, "results", run_name)  # Parent output directory
 catalogs_dir = join(project_dir, "catalogs")  # Catalog directory
-arrays_dir = join(
-    project_dir, "proc", "compspec"
-)  # Directory containing s1.npy, s2.npy, etc. files
 
+# Spectra: a folder of .npy files from correct_gain_changes.py, or the
+# uncorrected records.h5 from compute_spectra.py. load_spectra() reads both.
 if use_gain_corrected:
-    arrays_dir = join(arrays_dir, "gain_corrected/")
+    spectra_path = join(project_dir, "spectra", "gain_corrected")
+else:
+    spectra_path = join(project_dir, "spectra", "records.h5")
 
 if os.path.exists(p_results_dir):
     print(f"Directory {p_results_dir} already exists. Continue? (y/n)")
@@ -161,7 +162,7 @@ print(
     f"  catalogs_dir: {catalogs_dir} - Directory containing earthquake and station catalogs."
 )
 print(
-    f"  arrays_dir: {arrays_dir} - Directory containing precomputed arrays (s1.npy, s2.npy, etc.) for nFI computation."
+    f"  spectra_path: {spectra_path} - Precomputed signal and noise spectra for nFI computation."
 )
 
 if N_test != 0:
@@ -205,17 +206,13 @@ print(
 
 # %%
 # ----------------------------------------------------------------
-# Load arrays — use mmap_mode='r' to avoid reading everything into RAM
-# up front. We'll only materialize the rows we actually keep.
+# Load spectra. The gain-corrected .npy files are memory-mapped, so only the
+# rows we keep are read into RAM. records.h5 is read in full.
 # ----------------------------------------------------------------
 t0 = time.time()
-print("Loading spectra arrays (mmap)...", end="")
+print("Loading spectra...", end="")
 
-spectra_mmap = np.load(join(arrays_dir, "s2.npy"), mmap_mode="r")
-noise_mmap = np.load(join(arrays_dir, "s1.npy"), mmap_mode="r")
-event_names = np.load(join(arrays_dir, "event_names.npy"), allow_pickle=True)
-channel_names = np.load(join(arrays_dir, "channel_names.npy"), allow_pickle=True)
-deldist = np.load(join(arrays_dir, "deldist.npy"))
+spectra_mmap, noise_mmap, event_names, channel_names, deldist = load_spectra(spectra_path)
 
 if N_test != 0:
     spectra_mmap = spectra_mmap[:N_test, :]
